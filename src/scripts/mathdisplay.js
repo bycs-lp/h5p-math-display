@@ -1,7 +1,27 @@
 /** @namespace H5P */
 
+import buildMathJaxConfig, {applyLocalAssets} from './config.js';
+
+const MATHJAX_PROMISE_KEY = 'h5pMathDisplayMathJaxPromise';
+const HOST_CONFIG_WAIT_TIMEOUT = 1000;
+const MATHJAX_WAIT_TIMEOUT = 30000;
+
+/**
+ * Determine whether a value is an initialized MathJax runtime.
+ *
+ * @param {*} value Value to inspect.
+ * @returns {boolean} Whether the value is a MathJax runtime.
+ */
+const isMathJaxRuntime = (value) => Boolean(
+  value &&
+  typeof value.version === 'string' &&
+  value.startup?.promise &&
+  typeof value.typesetClear === 'function' &&
+  typeof value.typesetPromise === 'function'
+);
+
 class MathDisplay extends H5P.EventDispatcher {
- 
+
   constructor() {
     super();
 
@@ -33,46 +53,192 @@ class MathDisplay extends H5P.EventDispatcher {
       document.getElementsByClassName('h5p-container')[0] ||
       document;
 
-    // Load MathJax dynamically
+    // Load MathJax dynamically.
     const settings = this.settings.renderer?.mathjax || null;
-    this.getMathJax(settings);
+    const libraryPath = H5P.getLibraryPath('H5P.MathDisplay-1.0');
+
+    this.loadMathJax(libraryPath, settings)
+      .then((mathjax) => {
+        this.mathjax = mathjax;
+        this.mathjax.typesetClear([this.container]);
+        return this.mathjax.typesetPromise([this.container]);
+      })
+      .then(() => {
+        this.startMutationObserver();
+
+        try {
+          H5P.instances[0].trigger('resize');
+        }
+        catch (e) {
+          // Do nothing if it fails.
+        }
+      })
+      .catch((error) => {
+        console.error('Could not initialize MathJax.', error);
+      });
   }
 
   /**
-   * Get MathJax if available.
-     *
-     * For MathJax in-line-configuration options cmp.
-     * https://docs.mathjax.org/en/latest/configuration.html#using-in-line-configuration-options
+   * Load MathJax once per window or reuse an existing runtime.
    *
-   * @param {object} settings - MathJax in-line configuration options.
+   * @param {string} libraryPath Library base path.
+   * @param {object} settings MathJax in-line configuration options.
+   * @returns {Promise<object>} Promise resolving with the MathJax runtime.
    */
-  getMathJax(settings) {
-    // Add mathjax config before loading actual file
-    if (settings && settings.config) {
-      MathJax = this.extend(MathJax, settings.config);
+  loadMathJax(libraryPath, settings) {
+    if (window[MATHJAX_PROMISE_KEY]) {
+      return window[MATHJAX_PROMISE_KEY];
     }
-    
-    const self = this;
-    const originalPageReady = MathJax.startup.pageReady;
-      MathJax.startup.pageReady = function () {
-        originalPageReady.apply(this, arguments);
-        self.mathjax = MathJax;
-        // Start observer once Mathjax is ready
-        self.startMutationObserver();
-    };
 
-    // Add MathJax script to document
-    const script = document.createElement('script');
-    script.type = 'text/javascript';
+    let load;
+    if (isMathJaxRuntime(window.MathJax)) {
+      load = Promise.resolve(window.MathJax);
+    }
+    else if (window.M?.cfg && typeof window.require === 'function') {
+      // Use host-integrated MathJax loading when an AMD loader is present.
+      load = this.loadHostMathJax(libraryPath).then((mathjax) => (
+        mathjax || this.initializeMathJax(libraryPath, settings)
+      ));
+    }
+    else {
+      load = this.initializeMathJax(libraryPath, settings);
+    }
 
-    const libraryPath = H5P.getLibraryPath('H5P.MathDisplay-1.0');
+    window[MATHJAX_PROMISE_KEY] = load
+      .then((mathjax) => this.prepareMathJaxRuntime(mathjax))
+      .catch((error) => {
+        delete window[MATHJAX_PROMISE_KEY];
+        throw error;
+      });
 
-    script.src = `${libraryPath}/dist/mathjax.js`;
-    script.async = true;
-
-    document.body.appendChild(script);
+    return window[MATHJAX_PROMISE_KEY];
   }
 
+  /**
+   * Prefer a host-provided MathJax loader when available.
+   *
+   * @param {string} libraryPath Library base path.
+   * @returns {Promise<object|null>} Promise resolving with a runtime or null.
+   */
+  loadHostMathJax(libraryPath) {
+    return new Promise((resolve) => {
+      window.require(
+        ['filter_mathjaxloader/loader'],
+        resolve,
+        () => resolve(null)
+      );
+    }).then((loader) => {
+      if (!loader || typeof loader.loadMathJax !== 'function') {
+        return null;
+      }
+
+      const startTime = Date.now();
+      const load = () => {
+        if (window.MathJax && !isMathJaxRuntime(window.MathJax)) {
+          applyLocalAssets(window.MathJax, libraryPath);
+        }
+
+        return loader.loadMathJax().catch((error) => {
+          if (error.message !== 'URL to MathJax not set.' || Date.now() - startTime >= HOST_CONFIG_WAIT_TIMEOUT) {
+            throw error;
+          }
+
+          return new Promise((resolve) => setTimeout(resolve, 25)).then(load);
+        });
+      };
+
+      return load().then(() => this.waitForMathJaxRuntime());
+    });
+  }
+
+  /**
+   * Initialize MathJax after other page loaders had a chance to register.
+   *
+   * @param {string} libraryPath Library base path.
+   * @param {object} settings MathJax in-line configuration options.
+   * @returns {Promise<object>} Promise resolving with the MathJax runtime.
+   */
+  initializeMathJax(libraryPath, settings) {
+    if (isMathJaxRuntime(window.MathJax)) {
+      return Promise.resolve(window.MathJax);
+    }
+
+    if (window.MathJax && typeof window.MathJax === 'object') {
+      return this.waitForMathJaxRuntime();
+    }
+
+    const config = buildMathJaxConfig(libraryPath);
+
+    // Add host configuration before loading the actual file.
+    if (settings && settings.config) {
+      this.extend(config, settings.config);
+    }
+
+    applyLocalAssets(config, libraryPath);
+    window.MathJax = config;
+
+    return new Promise((resolve, reject) => {
+      const script = document.createElement('script');
+      script.type = 'text/javascript';
+      script.src = `${libraryPath}/dist/mathjax.js`;
+      script.async = true;
+      const rejectLoad = (error) => {
+        if (window.MathJax === config) {
+          delete window.MathJax;
+        }
+
+        reject(error);
+      };
+      script.onload = () => {
+        if (!isMathJaxRuntime(window.MathJax)) {
+          rejectLoad(new Error('The MathJax script did not create a runtime.'));
+          return;
+        }
+
+        resolve(window.MathJax);
+      };
+      script.onerror = () => rejectLoad(new Error(`Could not load MathJax from ${script.src}.`));
+
+      document.body.appendChild(script);
+    });
+  }
+
+  /**
+   * Wait for a MathJax runtime that is being loaded by another integration.
+   *
+   * @returns {Promise<object>} Promise resolving with the MathJax runtime.
+   */
+  waitForMathJaxRuntime() {
+    const startTime = Date.now();
+
+    return new Promise((resolve, reject) => {
+      const checkRuntime = () => {
+        if (isMathJaxRuntime(window.MathJax)) {
+          resolve(window.MathJax);
+          return;
+        }
+
+        if (Date.now() - startTime >= MATHJAX_WAIT_TIMEOUT) {
+          reject(new Error('Timed out while waiting for the existing MathJax loader.'));
+          return;
+        }
+
+        setTimeout(checkRuntime, 25);
+      };
+
+      checkRuntime();
+    });
+  }
+
+  /**
+   * Wait for MathJax startup.
+   *
+   * @param {object} mathjax MathJax runtime.
+   * @returns {Promise<object>} Promise resolving with the prepared runtime.
+   */
+  prepareMathJaxRuntime(mathjax) {
+    return Promise.resolve(mathjax.startup.promise).then(() => mathjax);
+  }
   /**
    * Start mutation observer.
    */
@@ -113,10 +279,15 @@ class MathDisplay extends H5P.EventDispatcher {
         try {
           this.mathjax.typesetClear(this.elementsToUpdate);
           this.mathjax.typesetPromise(this.elementsToUpdate)
-            .then(() => this.updateDone());
+            .then(() => this.updateDone())
+            .catch((error) => {
+              this.updating = false;
+              console.error('Typeset failed.', error);
+            });
         }
         catch (err) {
-          console.log(`Typeset failed: ${err.message}`);
+          this.updating = false;
+          console.error('Typeset failed.', err);
         }
       }, 40);
     }
