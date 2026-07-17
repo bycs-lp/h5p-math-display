@@ -10,7 +10,8 @@ module.exports = {
   devtool: (nodeEnv === 'production') ? undefined : 'inline-source-map',
   output: {
     path: path.join(__dirname, 'dist'),
-    filename: `${libraryName}.js`
+    filename: `${libraryName}.js`,
+    clean: true
   },
   module: {
     rules: [
@@ -32,12 +33,23 @@ module.exports = {
     new CopyPlugin({
       patterns: [
         { from: "../node_modules/mathjax/tex-chtml.js", to: "mathjax.js" },
-        { from: "../node_modules/mathjax/input/tex/extensions/", to: "input/tex/extensions" },
+        {
+          from: "../node_modules/mathjax/input/tex/extensions/mhchem.js",
+          to: "input/tex/extensions/mhchem.js"
+        },
+        {
+          from: "../node_modules/@mathjax/mathjax-mhchem-font-extension/chtml.js",
+          to: "mathjax-mhchem-font-extension/chtml.js"
+        },
+        {
+          from: "../node_modules/@mathjax/mathjax-mhchem-font-extension/chtml/woff2/",
+          to: "mathjax-mhchem-font-extension/chtml/woff2/"
+        },
         { from: "../node_modules/mathjax/sre/", to: "sre" },
-        { from: "../node_modules/@mathjax/mathjax-newcm-font/chtml/woff2/mjx-ncm-zero.woff2", to: "mathjax-newcm-font/chtml/woff2/" },
-        { from: "../node_modules/@mathjax/mathjax-newcm-font/chtml/woff2/mjx-ncm-brk.woff2", to: "mathjax-newcm-font/chtml/woff2/" },
-        { from: "../node_modules/@mathjax/mathjax-newcm-font/chtml/woff2/mjx-ncm-n.woff2", to: "mathjax-newcm-font/chtml/woff2/" },
-        { from: "../node_modules/@mathjax/mathjax-newcm-font/chtml/woff2/mjx-ncm-lo.woff2", to: "mathjax-newcm-font/chtml/woff2/" }
+        {
+          from: "../node_modules/@mathjax/mathjax-newcm-font/chtml/woff2/",
+          to: "mathjax-newcm-font/chtml/woff2/"
+        }
       ],
     }),
   ]
