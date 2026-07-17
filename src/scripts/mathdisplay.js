@@ -2,6 +2,7 @@
 
 import buildMathJaxConfig, {applyLocalAssets} from './config.js';
 
+const MATHJAX_VERSION = '4.1.3';
 const MATHJAX_PROMISE_KEY = 'h5pMathDisplayMathJaxPromise';
 const HOST_CONFIG_WAIT_TIMEOUT = 1000;
 const MATHJAX_WAIT_TIMEOUT = 30000;
@@ -105,7 +106,7 @@ class MathDisplay extends H5P.EventDispatcher {
     }
 
     window[MATHJAX_PROMISE_KEY] = load
-      .then((mathjax) => this.prepareMathJaxRuntime(mathjax))
+      .then((mathjax) => this.prepareMathJaxRuntime(mathjax, libraryPath))
       .catch((error) => {
         delete window[MATHJAX_PROMISE_KEY];
         throw error;
@@ -231,14 +232,29 @@ class MathDisplay extends H5P.EventDispatcher {
   }
 
   /**
-   * Wait for MathJax startup.
+   * Wait for MathJax startup and ensure that mhchem is available.
+   *
+   * Local extension paths are only applied to the bundled MathJax version.
+   * A foreign runtime must load extensions matching its own version.
    *
    * @param {object} mathjax MathJax runtime.
+   * @param {string} libraryPath Library base path.
    * @returns {Promise<object>} Promise resolving with the prepared runtime.
    */
-  prepareMathJaxRuntime(mathjax) {
-    return Promise.resolve(mathjax.startup.promise).then(() => mathjax);
+  prepareMathJaxRuntime(mathjax, libraryPath) {
+    return Promise.resolve(mathjax.startup.promise).then(() => {
+      if (!mathjax.loader || typeof mathjax.loader.load !== 'function') {
+        return mathjax;
+      }
+
+      if (mathjax.version === MATHJAX_VERSION) {
+        mathjax.config = applyLocalAssets(mathjax.config || {}, libraryPath);
+      }
+
+      return mathjax.loader.load('[tex]/mhchem').then(() => mathjax);
+    });
   }
+
   /**
    * Start mutation observer.
    */

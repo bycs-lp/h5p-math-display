@@ -33,6 +33,18 @@ module.exports = {
     new CopyPlugin({
       patterns: [
         { from: "../node_modules/mathjax/tex-chtml.js", to: "mathjax.js" },
+        {
+          from: "../node_modules/mathjax/input/tex/extensions/mhchem.js",
+          to: "input/tex/extensions/mhchem.js"
+        },
+        {
+          from: "../node_modules/@mathjax/mathjax-mhchem-font-extension/chtml.js",
+          to: "mathjax-mhchem-font-extension/chtml.js"
+        },
+        {
+          from: "../node_modules/@mathjax/mathjax-mhchem-font-extension/chtml/woff2/",
+          to: "mathjax-mhchem-font-extension/chtml/woff2/"
+        },
         { from: "../node_modules/mathjax/sre/", to: "sre" },
         {
           from: "../node_modules/@mathjax/mathjax-newcm-font/chtml/woff2/",
